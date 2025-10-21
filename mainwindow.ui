@@ -17,8 +17,8 @@
    <widget class="QLabel" name="label">
     <property name="geometry">
      <rect>
-      <x>10</x>
-      <y>530</y>
+      <x>20</x>
+      <y>520</y>
       <width>61</width>
       <height>20</height>
      </rect>
@@ -30,8 +30,8 @@
    <widget class="QLineEdit" name="topic_input">
     <property name="geometry">
      <rect>
-      <x>60</x>
-      <y>530</y>
+      <x>70</x>
+      <y>520</y>
       <width>221</width>
       <height>25</height>
      </rect>
@@ -40,8 +40,8 @@
    <widget class="QPushButton" name="btnSubscribe">
     <property name="geometry">
      <rect>
-      <x>300</x>
-      <y>530</y>
+      <x>310</x>
+      <y>520</y>
       <width>80</width>
       <height>25</height>
      </rect>
@@ -53,8 +53,8 @@
    <widget class="QPushButton" name="btnUnsubscribe">
     <property name="geometry">
      <rect>
-      <x>400</x>
-      <y>530</y>
+      <x>410</x>
+      <y>520</y>
       <width>80</width>
       <height>25</height>
      </rect>
@@ -73,6 +73,12 @@
      <height>22</height>
     </rect>
    </property>
+   <widget class="QMenu" name="menuExplorer">
+    <property name="title">
+     <string>Explorer</string>
+    </property>
+   </widget>
+   <addaction name="menuExplorer"/>
   </widget>
   <widget class="QStatusBar" name="statusbar"/>
  </widget>

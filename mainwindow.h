@@ -18,23 +18,31 @@ public:
     MainWindow(QWidget *parent = nullptr);
     ~MainWindow();
 
-    bool connectToBroker() const;
-    bool subscribeToTopic() const;
+    bool connectToBroker();
+    bool subscribeToTopic();
 
+    [[nodiscard]] std::string topic() const;
     void setTopic(std::string topic);
+    void publish(std::string payload) const;
 
 public slots:
     void btnSubscribePressed();
     void btnUnsubscribePressed();
+    void topicInputFieldChanged(const QString &);
+    static void openSettings();
 
 private:
     Ui::MainWindow *ui;
 
+    void importSettingsFromConfigFile();
     std::string _serverAddress{};
     std::string _clientId{"cpp_subscriber"}; //TODO: needs to be randomized
     std::string _topic{};
     std::string _username{};
     std::string _password{};
+
+    bool _brokerConnected{false};
+    bool _topicConnected{false};
 
     mqtt::async_client *_client;
 
