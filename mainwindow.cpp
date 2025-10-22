@@ -1,6 +1,6 @@
 #include "mainwindow.h"
+#include "settingswindow.h"
 #include "./ui_mainwindow.h"
-#include "settings.h"
 #include <mqtt/async_client.h> // sudo apt-get install libpaho-mqttpp-dev
 #include <QDebug>
 #include <cstdio>
@@ -10,17 +10,54 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 
+#include "appSettings.h"
+
 void MainWindow::importSettingsFromConfigFile(){
-    QFile file("../../config.json");
+    QFile file(CONFIG_FILE_PATH);
     if(!file.open(QIODevice::ReadOnly | QIODevice::Text)){
-        qDebug() << "Could not open config.json";
+        qDebug() << "Could not open: " << CONFIG_FILE_PATH;
         return;
     }
     QJsonDocument json = QJsonDocument::fromJson(file.readAll());
     QJsonObject config = json.object();
-    _serverAddress = config.value("server").toString().toStdString();
-    _username = config.value("username").toString().toStdString();
-    _password = config.value("password").toString().toStdString();
+
+    QJsonValue server = config.value("server");
+    QJsonValue username = config.value("username");
+    QJsonValue password = config.value("password");
+
+    if(server.isString() && server.toString() != ""){
+        _serverAddress = server.toString();
+    }
+
+    if(username.isString()){
+        _username = username.toString();
+    }
+
+    if(password.isString()){
+        _password = password.toString();
+    }
+
+    file.close();
+}
+
+void MainWindow::saveSettingsToConfigFile() const
+{
+    QJsonObject config;
+    config.insert("server", QJsonValue::fromVariant(_serverAddress));
+    config.insert("username", QJsonValue::fromVariant(_username));
+    config.insert("password", QJsonValue::fromVariant(_password));
+
+    QJsonDocument configDoc{config};
+
+
+    QFile file(CONFIG_FILE_PATH);
+    if(!file.open(QIODevice::WriteOnly | QIODevice::Text)){
+        qDebug() << "Could not open config.json";
+        return;
+    }
+    file.write(configDoc.toJson());
+    qDebug() << "Saved config to: " << CONFIG_FILE_PATH;
+    file.close();
 }
 
 class Callback : public virtual mqtt::callback
@@ -47,7 +84,6 @@ class Callback : public virtual mqtt::callback
     }
 };
 
-
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
     , ui(new Ui::MainWindow)
@@ -55,28 +91,27 @@ MainWindow::MainWindow(QWidget *parent)
     ui->setupUi(this);
 
     QAction *settingsAction = ui->menuExplorer->addAction("Settings");
+    QAction *connectToBrokerAction = ui->menuExplorer->addAction("Connect Broker");
+    QAction *disconnectBrokerAction = ui->menuExplorer->addAction("Disconnect Broker");
     QAction *quitAction = ui->menuExplorer->addAction("Quit");
     connect(quitAction, &QAction::triggered, qApp, &QCoreApplication::quit);
-    connect(settingsAction, &QAction::triggered, qApp, &MainWindow::openSettings);
+    connect(settingsAction, &QAction::triggered, this, &MainWindow::openSettings);
+    connect(connectToBrokerAction, &QAction::triggered, this, &MainWindow::connectToBroker);
+    connect(disconnectBrokerAction, &QAction::triggered, this, &MainWindow::disconnectFromBroker);
 
+    ui->statusbar->showMessage("Broker Disconnected");
 
     connect(ui->btnSubscribe, &QPushButton::clicked, this, &MainWindow::btnSubscribePressed);
     connect(ui->btnUnsubscribe, &QPushButton::clicked, this, &MainWindow::btnUnsubscribePressed);
     connect(ui->topic_input, &QLineEdit::textEdited, this, &MainWindow::topicInputFieldChanged);
 
     importSettingsFromConfigFile();
-    _client = new mqtt::async_client(_serverAddress, _clientId);
-    Callback cb;
-    _client->set_callback(cb);
     connectToBroker();
 }
 
 MainWindow::~MainWindow()
 {
-    _client->disconnect();
-    qDebug() << "Diconnected from Broker";
-    _brokerConnected = false;
-    delete _client;
+    disconnectFromBroker();
     delete ui;
 }
 
@@ -85,59 +120,72 @@ void MainWindow::btnSubscribePressed(){
 }
 
 void MainWindow::btnUnsubscribePressed(){
-    if(!_brokerConnected){
+    if(!brokerConnected()){
         qDebug() << __PRETTY_FUNCTION__ << ": Broker not connected. Can't possibly unsubscribe a topic.";
         return;
     }
 
     try {
-        _client->unsubscribe(_topic);
+        _client->unsubscribe(_topic.toStdString());
         _topicConnected = false;
-        qDebug() << "Unsubscribed from Topic: " << _topic.c_str();
+        qDebug() << "Unsubscribed from Topic: " << _topic;
     } catch (const mqtt::exception& exc) {
         qDebug() << __PRETTY_FUNCTION__ << "Failed to unsubscribe the topic: '"
-                 << _topic.c_str() << "' because: " << exc.what();
+                 << _topic << "' because: " << exc.what();
     }
 
 }
 
 void MainWindow::topicInputFieldChanged(const QString &text)
 {
-    setTopic(text.toStdString());
+    setTopic(text);
 }
 
 void MainWindow::openSettings()
 {
-    Settings settings;
-    settings.show();
+    _settingsWindow = new SettingsWindow(this);
+    _settingsWindow->show();
 }
 
 bool MainWindow::connectToBroker(){
-    if(_client == nullptr){
-        qDebug() << __PRETTY_FUNCTION__<< " Client was null";
-        return false;
-    }
-    qDebug() << "Connecting to broker: " << _serverAddress.c_str();
+    _client = new mqtt::async_client(_serverAddress.toStdString(), _clientId.toStdString());
+    Callback cb;
+    _client->set_callback(cb);
+
+    qDebug() << "Connecting to broker: " << _serverAddress;
 
     mqtt::connect_options connOpts;
     connOpts.set_keep_alive_interval(20);
     connOpts.set_clean_session(true);
     if(_username != ""){
-        qDebug() << "Using user: " << _username.c_str();
-        connOpts.set_user_name(_username);
-        connOpts.set_password(_password);
+        qDebug() << "Using user: " << _username;
+        connOpts.set_user_name(_username.toStdString());
+        connOpts.set_password(_password.toStdString());
     }
 
     try{
         _client->connect(connOpts)->wait();
-        _brokerConnected =  _client->is_connected();
+        setBrokerConnected(_client->is_connected());
         qDebug() << "Client connected to broker";
         return true;
     }catch(const mqtt::exception& exc){
-        _brokerConnected = false;
+        setBrokerConnected(false);
         qDebug() << __PRETTY_FUNCTION__ << "Connection failed with: " << exc.what();
         return false;
     }
+}
+
+void MainWindow::disconnectFromBroker()
+{
+    try{
+        _client->disconnect();
+        delete _client;
+        qDebug() << "Diconnected from Broker";
+
+    }catch(mqtt::exception exc){
+        qDebug() << __PRETTY_FUNCTION__ << ": Failed to disconnect: " << exc.what();
+    }
+    setBrokerConnected(false);
 }
 
 bool MainWindow::subscribeToTopic(){
@@ -146,37 +194,80 @@ bool MainWindow::subscribeToTopic(){
         return false;
     }
 
-    if(!_brokerConnected){
+    if(!brokerConnected()){
         qDebug() << __PRETTY_FUNCTION__ << ": Broker not connected. Can't possibly subscribe to a topic.";
         return false;
     }
 
     try{
-        _client->subscribe(_topic, 1)->wait();
+        _client->subscribe(_topic.toStdString(), 1)->wait();
         _topicConnected = true;
-        qDebug() << "Subscribed to topic: " << _topic.c_str();
+        qDebug() << "Subscribed to topic: " << _topic;
         return true;
     }catch(const mqtt::exception& exc){
           _topicConnected = false;
         qDebug() << __PRETTY_FUNCTION__ << "Failed to subscribe to topic: '"
-                 << _topic.c_str() << "' because: " << exc.what();
+                 << _topic << "' because: " << exc.what();
         return false;
     }
 }
 
-std::string MainWindow::topic() const
+QString MainWindow::topic() const
 {
     return _topic;
 }
-void MainWindow::setTopic(std::string topic)
+void MainWindow::setTopic(QString topic)
 {
     _topic = topic;
-    //qDebug() << "Set topic to: " << topic.c_str();
+    //qDebug() << "Set topic to: " << topic;
 }
 
-void MainWindow::publish(std::string payload) const
+QString MainWindow::serverAddress() const
 {
-    mqtt::message_ptr pubmsg = mqtt::make_message(_topic, payload, 1, false);
+    return _serverAddress;
+}
+void MainWindow::setServerAddress(QString address)
+{
+    _serverAddress = address;
+}
+
+QString MainWindow::username() const
+{
+    return _username;
+}
+void MainWindow::setUsername(QString username)
+{
+    _username = username;
+}
+QString MainWindow::password() const
+{
+    return _password;
+}
+
+void MainWindow::setPassword(QString password)
+{
+    _password = password;
+}
+
+bool MainWindow::brokerConnected() const
+{
+    return _brokerConnected;
+}
+
+void MainWindow::setBrokerConnected(bool status)
+{
+    _brokerConnected = status;
+
+    if(status){
+        ui->statusbar->showMessage("Broker connected to:  " + serverAddress());
+    }else{
+        ui->statusbar->showMessage("Broker disconnected");
+    }
+}
+
+void MainWindow::publish(QString payload) const
+{
+    mqtt::message_ptr pubmsg = mqtt::make_message(_topic.toStdString(), payload.toStdString(), 1, false);
     _client->publish(pubmsg)->wait();
-    qDebug() << "Message published: " << payload.c_str();
+    qDebug() << "Message published: " << payload;
 }

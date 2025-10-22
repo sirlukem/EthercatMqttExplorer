@@ -38,7 +38,9 @@ else()
     else()
         add_executable(EthercatMqttExplorer
             ${PROJECT_SOURCES}
-            settings.h settings.cpp settings.ui
+            settingswindow.h settingswindow.cpp settingswindow.ui
+            appSettings.h
+
         )
     endif()
 endif()
